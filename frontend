@@ -1,0 +1,219 @@
+import { useState, useCallback, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Smartphone, Mic, MapPin, Shield, Bell, Phone } from 'lucide-react';
+import { SOSButton } from '@/components/SOSButton';
+import { StatusCard } from '@/components/StatusCard';
+import { EmergencyContacts, Contact } from '@/components/EmergencyContacts';
+import { SOSActiveOverlay } from '@/components/SOSActiveOverlay';
+import { useShakeDetection } from '@/hooks/useShakeDetection';
+import { useVoiceDetection } from '@/hooks/useVoiceDetection';
+import { useGeolocation } from '@/hooks/useGeolocation';
+import { toast } from 'sonner';
+
+const Index = () => {
+  const [sosActive, setSosActive] = useState(false);
+  const [countdown, setCountdown] = useState(0);
+  const [shakeEnabled, setShakeEnabled] = useState(true);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [contacts, setContacts] = useState<Contact[]>(() => {
+    const saved = localStorage.getItem('emergency-contacts');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const { location, locationUrl, error: locError } = useGeolocation();
+
+  const triggerSOS = useCallback(() => {
+    if (sosActive) return;
+    setSosActive(true);
+    setCountdown(5);
+    toast.error('🚨 SOS Triggered!', { description: 'Sending alerts in 5 seconds...' });
+  }, [sosActive]);
+
+  const cancelSOS = useCallback(() => {
+    setSosActive(false);
+    setCountdown(0);
+    toast.success('SOS Cancelled', { description: 'Alert was cancelled.' });
+  }, []);
+
+  // Countdown timer
+  useEffect(() => {
+    if (!sosActive || countdown <= 0) return;
+    const timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [sosActive, countdown]);
+
+  // When countdown reaches 0, "send" alerts
+  useEffect(() => {
+    if (sosActive && countdown === 0) {
+      // In a real app, this would send SMS/calls via backend
+      const msg = `🚨 EMERGENCY SOS!\nI need help!\n${locationUrl || 'Location unavailable'}`;
+      contacts.forEach((c) => {
+        console.log(`[SOS] Alert sent to ${c.name} (${c.phone}): ${msg}`);
+      });
+      if (contacts.length > 0) {
+        toast.success('Alerts Sent', { description: `Notified ${contacts.length} emergency contacts.` });
+      }
+    }
+  }, [sosActive, countdown, contacts, locationUrl]);
+
+  const { isShaking, isSupported: shakeSupported } = useShakeDetection({
+    onShake: triggerSOS,
+    enabled: shakeEnabled && !sosActive,
+  });
+
+  const { isListening, isSupported: voiceSupported } = useVoiceDetection({
+    onKeywordDetected: (kw) => {
+      toast.warning(`Voice command detected: "${kw}"`);
+      triggerSOS();
+    },
+    enabled: voiceEnabled && !sosActive,
+  });
+
+  // Save contacts
+  useEffect(() => {
+    localStorage.setItem('emergency-contacts', JSON.stringify(contacts));
+  }, [contacts]);
+
+  const addContact = useCallback((contact: Omit<Contact, 'id'>) => {
+    setContacts((prev) => [...prev, { ...contact, id: crypto.randomUUID() }]);
+    toast.success('Contact added');
+  }, []);
+
+  const removeContact = useCallback((id: string) => {
+    setContacts((prev) => prev.filter((c) => c.id !== id));
+    toast.info('Contact removed');
+  }, []);
+
+  return (
+    <div className="min-h-screen bg-background relative overflow-hidden">
+      {/* Background gradient */}
+      <div className="fixed inset-0 pointer-events-none">
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[600px] rounded-full bg-primary/5 blur-[120px]" />
+      </div>
+
+      <AnimatePresence>
+        {sosActive && (
+          <SOSActiveOverlay
+            locationUrl={locationUrl}
+            contacts={contacts}
+            onCancel={cancelSOS}
+            countdown={countdown}
+          />
+        )}
+      </AnimatePresence>
+
+      <div className="relative z-10 max-w-md mx-auto px-4 py-8 space-y-8">
+        {/* Header */}
+        <motion.div
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="flex items-center justify-between"
+        >
+          <div>
+            <h1 className="font-display text-2xl font-bold text-foreground tracking-tight">
+              SafeGuard
+            </h1>
+            <p className="text-sm text-muted-foreground">Your personal safety companion</p>
+          </div>
+          <div className="flex items-center gap-1">
+            <div className={`w-2 h-2 rounded-full ${location ? 'bg-safe' : 'bg-warning-token'}`} />
+            <span className="text-xs text-muted-foreground">
+              {location ? 'Protected' : 'Locating...'}
+            </span>
+          </div>
+        </motion.div>
+
+        {/* SOS Button */}
+        <motion.div
+          initial={{ opacity: 0, scale: 0.8 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ delay: 0.2, type: 'spring' }}
+          className="flex justify-center py-4"
+        >
+          <SOSButton onTrigger={triggerSOS} isActive={sosActive} />
+        </motion.div>
+
+        {/* Status cards */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.4 }}
+          className="grid grid-cols-2 gap-3"
+        >
+          <StatusCard
+            icon={Smartphone}
+            title="Shake Detection"
+            description={shakeSupported ? (shakeEnabled ? 'Active — shake to alert' : 'Disabled') : 'Not supported'}
+            status={shakeEnabled && shakeSupported ? (isShaking ? 'danger' : 'safe') : 'inactive'}
+            onClick={() => {
+              setShakeEnabled(!shakeEnabled);
+              toast.info(shakeEnabled ? 'Shake detection disabled' : 'Shake detection enabled');
+            }}
+          />
+          <StatusCard
+            icon={Mic}
+            title="Voice Command"
+            description={voiceSupported ? (voiceEnabled ? 'Listening...' : 'Tap to enable') : 'Not supported'}
+            status={voiceEnabled && voiceSupported ? (isListening ? 'safe' : 'warning') : 'inactive'}
+            onClick={() => {
+              setVoiceEnabled(!voiceEnabled);
+              toast.info(voiceEnabled ? 'Voice detection disabled' : 'Voice detection enabled');
+            }}
+          />
+          <StatusCard
+            icon={MapPin}
+            title="Live Location"
+            description={location ? `±${Math.round(location.accuracy)}m accuracy` : (locError || 'Requesting...')}
+            status={location ? 'safe' : 'warning'}
+          />
+          <StatusCard
+            icon={Bell}
+            title="Contacts"
+            description={`${contacts.length} emergency contact${contacts.length !== 1 ? 's' : ''}`}
+            status={contacts.length > 0 ? 'safe' : 'warning'}
+          />
+        </motion.div>
+
+        {/* Emergency Contacts */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.6 }}
+        >
+          <EmergencyContacts contacts={contacts} onAdd={addContact} onRemove={removeContact} />
+        </motion.div>
+
+        {/* Quick actions */}
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.8 }}
+          className="glass rounded-xl p-4 space-y-3"
+        >
+          <h3 className="font-display font-semibold text-foreground text-sm">Quick Actions</h3>
+          <div className="grid grid-cols-2 gap-2">
+            <a
+              href="tel:112"
+              className="flex items-center gap-2 p-3 rounded-lg bg-primary/10 hover:bg-primary/20 transition-colors"
+            >
+              <Phone className="w-4 h-4 text-primary" />
+              <span className="text-sm font-display font-semibold text-foreground">Call 112</span>
+            </a>
+            <a
+              href="tel:100"
+              className="flex items-center gap-2 p-3 rounded-lg bg-accent/10 hover:bg-accent/20 transition-colors"
+            >
+              <Shield className="w-4 h-4 text-accent" />
+              <span className="text-sm font-display font-semibold text-foreground">Women Helpline</span>
+            </a>
+          </div>
+          <p className="text-xs text-muted-foreground text-center">
+            Say <span className="text-primary font-semibold">"Help"</span>, <span className="text-primary font-semibold">"SOS"</span>, or <span className="text-primary font-semibold">"Bachao"</span> to trigger alert
+          </p>
+        </motion.div>
+      </div>
+    </div>
+  );
+};
+
+export default Index;
